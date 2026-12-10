@@ -358,14 +358,14 @@ if [ "$MERGE" = 1 ] || [ "$SPLIT" = 1 ] || [ "$ENCRYPT" = 1 ] ||
                 dst="$OUT"
             fi
             if [ "$ENCRYPT" = 1 ]; then
-                gs -dSAFER -sDEVICE=pdfwrite -sOwnerPassword="$PASSWORD" \
+                gs -sDEVICE=pdfwrite -sOwnerPassword="$PASSWORD" \
                    -sUserPassword="$PASSWORD" -dNOPAUSE -dBATCH -q \
                    -sOutputFile="$dst" "$f" || rc=1
             elif [ "$DECRYPT" = 1 ]; then
-                gs -dSAFER -sDEVICE=pdfwrite -sPDFPassword="$PASSWORD" \
+                gs -sDEVICE=pdfwrite -sPDFPassword="$PASSWORD" \
                    -dNOPAUSE -dBATCH -q -sOutputFile="$dst" "$f" || rc=1
             elif [ "$COMPRESS" = 1 ]; then
-                gs -dSAFER -sDEVICE=pdfwrite -dCompatibilityLevel=1.7 \
+                gs -sDEVICE=pdfwrite -dCompatibilityLevel=1.7 \
                    -dPDFSETTINGS=/"$COMPRESS_LEVEL" -dNOPAUSE -dBATCH -q \
                    -sOutputFile="$dst" "$f" || rc=1
             else
@@ -467,7 +467,7 @@ run_tool() {
     if [ "$USE_XVFB" = "0" ]; then
         env HOME="$h" "$bin" ${EXTRA[@]+"${EXTRA[@]}"} "$@" || r=$?
     else
-        env -u DISPLAY HOME="$h" timeout "${WPS2PDF_TIMEOUT:-300}" xvfb-run -a -s "-screen 0 1600x1200x24 -maxclients 512 -nolisten tcp" \
+        env -u DISPLAY HOME="$h" xvfb-run -a -s "-screen 0 1600x1200x24" \
             "$bin" ${EXTRA[@]+"${EXTRA[@]}"} "$@" \
             2> >(tee -a "$FAIL_LOG" >&2) || r=$?
     fi

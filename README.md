@@ -134,6 +134,30 @@ WPS2PDF_USE_XVFB=1      # 1=用 Xvfb，0=用当前桌面
 - 转换完成后清理进程和临时目录；
 - PDF 加工由 `poppler-utils` 和 `ghostscript` 完成。
 
+## WPS 崩溃修复（可选）
+
+`transerr` 在 X 连接失败时，`libQt5GuiKso.so` 的 `createEventDispatcher`
+会解引用空指针（偏移 `0x12113e`），表现为转换进程直接段错误。
+
+`tools/patch-qtfix.c` 做一处最小补丁：仅当 `platform_integration` 为空时
+返回 NULL，正常路径行为不变。仅适用于 **WPS 12.8.2** 的
+`libQt5GuiKso.so.5.12.12`（工具会校验原指令，版本不符时拒绝执行）。
+
+```bash
+sudo ./scripts/patch-qtfix.sh          # 打补丁，自动备份原始库
+./scripts/patch-qtfix.sh --check       # 查看状态
+sudo ./scripts/patch-qtfix.sh --rollback
+```
+
+注意：
+
+- 修改的是系统目录下的 WPS 库，需要 root；原始库备份在
+  `~/.local/share/wps2pdf/qtfix/orig/`；
+- 会同步更新 WPS 的 `md5sums.txt`，否则自检可能报告文件损坏；
+- WPS 升级会覆盖该库，升级后需重新执行；
+- 只处理 `0x12113e` 一处。WPS 还有其他崩溃点（认证 SDK、Qt Core 初始化），
+  不在本补丁范围内，工具侧的自动重试仍是必要的兜底。
+
 ## 已知限制
 
 - 需要已安装 WPS Office；建议 12.1 系列（`install.sh` 会优先使用系统库，

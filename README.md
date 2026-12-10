@@ -123,7 +123,13 @@ wps2pdf --version
 WPS2PDF_JOBS=1          # 默认并行数
 WPS2PDF_RETRY=1         # 失败重试
 WPS2PDF_USE_XVFB=1      # 1=用 Xvfb，0=用当前桌面
+WPS2PDF_TIMEOUT=300     # 单个转换超时（秒）
+WPS2PDF_XCLOSE_DELAY=1  # 转换结束后延迟多久关闭 X（秒），0=立即关闭
 ```
+
+`WPS2PDF_XCLOSE_DELAY`：WPS 转换结束后仍有子进程在连接 X，立即关闭会让它们
+走进 Qt 的错误路径并崩溃。默认等待 1 秒再关，可消除这类崩溃记录；设为 0
+恢复立即关闭（快 1 秒/任务，但短任务可能在系统日志留下崩溃）。
 
 命令行参数优先于配置。
 

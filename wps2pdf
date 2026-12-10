@@ -30,6 +30,16 @@ WPS2PDF_RETRY=1
 WPS2PDF_USE_XVFB=1
 [ -f "$CONF" ] && . "$CONF"
 
+# WPS 升级会覆盖 libQt5GuiKso，检查已打过的崩溃补丁是否失效
+QT_LIB="/opt/kingsoft/wps-office/office6/libQt5GuiKso.so.5.12.12"
+QT_ORIG="${XDG_DATA_HOME:-$ORIG_HOME/.local/share}/wps2pdf/qtfix/orig/libQt5GuiKso.so.5.12.12"
+if [ -f "$QT_ORIG" ] && [ -r "$QT_LIB" ]; then
+    if [ "$(od -An -tx1 -j $((0x12113e)) -N1 "$QT_LIB" 2>/dev/null | tr -d ' \n')" != "e9" ]; then
+        echo "警告：WPS 已更新，之前的崩溃补丁已失效。" >&2
+        echo "      重打：sudo scripts/patch-qtfix.sh" >&2
+    fi
+fi
+
 OUT=""
 OVERWRITE=0
 PAGES=""

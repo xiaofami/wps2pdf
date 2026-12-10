@@ -468,6 +468,7 @@ run_tool() {
         env HOME="$h" "$bin" ${EXTRA[@]+"${EXTRA[@]}"} "$@" || r=$?
     else
         env -u DISPLAY HOME="$h" xvfb-run -a -s "-screen 0 1600x1200x24" \
+            sh -c '"$@"; rc=$?; sleep "${WPS2PDF_XCLOSE_DELAY:-1}"; exit $rc' sh \
             "$bin" ${EXTRA[@]+"${EXTRA[@]}"} "$@" \
             2> >(tee -a "$FAIL_LOG" >&2) || r=$?
     fi

@@ -4,12 +4,23 @@
 set -uo pipefail
 
 ORIG_HOME="$HOME"
-WFONT="$ORIG_HOME/.local/libexec/wps2pdf/wpsfont"
+# 按脚本自身位置解析安装前缀，支持 --prefix 装到任意目录
+SELF="${BASH_SOURCE[0]:-$0}"
+case "$SELF" in
+    */*) ;;
+    *) SELF=$(command -v -- "$SELF" 2>/dev/null || printf '%s' "$SELF") ;;
+esac
+SELF_DIR=$(cd "$(dirname "$SELF")" 2>/dev/null && pwd) || SELF_DIR="."
+PREFIX=$(cd "$SELF_DIR/.." 2>/dev/null && pwd) || PREFIX="$ORIG_HOME/.local"
+# 仓库内直接运行（尚未安装）时回退到 ~/.local
+[ -d "$PREFIX/libexec/wps2pdf" ] || PREFIX="$ORIG_HOME/.local"
+
+WFONT="$PREFIX/libexec/wps2pdf/wpsfont"
 [ -x "$WFONT" ] || WFONT=wpsfont
-BASE="$ORIG_HOME/.local/share/wps2pdf/cpp"
-RUN="$ORIG_HOME/.local/libexec/wps2pdf"
+BASE="$PREFIX/share/wps2pdf/cpp"
+RUN="$PREFIX/libexec/wps2pdf"
 WPS=/opt/kingsoft/wps-office/office6
-BINW="$ORIG_HOME/.local/bin/wps2pdf-cpp"
+BINW="$PREFIX/bin/wps2pdf-cpp"
 BINE="$RUN/wps2pdf-et"
 BINP="$RUN/wps2pdf-ppt"
 

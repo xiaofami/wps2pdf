@@ -57,7 +57,7 @@ static QString lowerSuffix(const QString &path) {
 
 static bool pdfaConvert(const QString &path) {
     QString tmp = path + ".pdfa.tmp";
-    QString cmd = QString("gs -dSAFER -dPDFA=2 -dBATCH -dNOPAUSE "
+    QString cmd = QString("gs -dPDFA=2 -dBATCH -dNOPAUSE "
                           "-sColorConversionStrategy=RGB -sDEVICE=pdfwrite "
                           "-dPDFACompatibilityPolicy=1 -sOutputFile='%1' '%2' "
                           ">/dev/null 2>&1").arg(tmp, path);

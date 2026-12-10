@@ -1,0 +1,152 @@
+# wps2pdf
+
+用 **WPS Office 原生排版引擎**在 Linux 上把 Office 文档转成 PDF 的命令行工具。
+支持无头运行，适合服务器、批处理和脚本化场景。
+
+> 本项目不是 WPS 官方项目，与金山办公无关。使用前请自行安装并合法授权 WPS Office。
+
+## 特性
+
+- **三类格式**
+  - Writer：`doc` `docx` `wps` `wpt` `dot` `dotx` `rtf` `odt` `txt` `html`
+  - 表格：`xls` `xlsx` `xlsm` `et` `ett` `csv` `ods`
+  - 演示：`ppt` `pptx` `pps` `dps` `dpt` `odp`
+- **无头运行**：自动使用 Xvfb，不需要桌面会话
+- **纯 C++ 后端**：直接调用 WPS 的 RPC 接口，不依赖 Python
+- **批量处理**：目录递归、保持子目录结构、多 worker 并行
+- **转换选项**：页码范围、标题书签、PDF/A、打开加密文档、另存其他格式
+- **常用 PDF 工具**：合并、拆分、按页提取、加密、解密、压缩、信息
+- **失败自愈**：单个文件失败会重建连接并重试
+- **配置持久化**：默认并行数、重试次数等写入配置文件
+
+## 依赖
+
+| 依赖 | 用途 |
+|---|---|
+| WPS Office for Linux | 排版引擎（必需） |
+| `poppler-utils` | 合并、拆分、提取页、信息 |
+| `ghostscript` | 压缩、PDF/A、加密、解密 |
+| `unzip` | 读取文档字体信息 |
+| `xvfb` | 无头运行 |
+| `qtbase5-dev`、`g++` | 仅编译时需要 |
+
+Debian/Ubuntu 系安装：
+
+```bash
+sudo apt install poppler-utils ghostscript unzip xvfb qtbase5-dev g++
+```
+
+WPS Office 需自行从官方渠道安装。
+
+## 安装
+
+```bash
+git clone https://github.com/xiaofami/wps2pdf.git
+cd wps2pdf
+./install.sh
+```
+
+`install.sh` 会：
+
+1. 检查 WPS 和依赖；
+2. 获取 WPS RPC SDK（头文件和运行库，**不随仓库分发**，安装时下载）；
+3. 编译 C++ 工具；
+4. 安装到 `~/.local/bin`；
+5. 生成默认配置。
+
+安装完成后确认 `~/.local/bin` 在 `PATH` 中。
+
+## 用法
+
+### 转换
+
+```bash
+wps2pdf 报告.docx                     # 输出 报告.pdf
+wps2pdf -o out/ 报告.docx 表格.xlsx   # 指定输出目录
+wps2pdf -y 报告.docx                  # 覆盖已存在
+wps2pdf 目录/                         # 递归转换，保持子目录结构
+wps2pdf --jobs 4 -y 目录/             # 4 个 worker 并行
+```
+
+每个文件会输出进度和耗时：
+
+```
+[开始] 报告.docx (12 页)
+OK   报告.docx -> 报告.pdf  (3.2s)
+```
+
+### 转换选项
+
+```bash
+wps2pdf --pages 2-5 合同.docx         # 只导出第 2-5 页
+wps2pdf --bookmarks 报告.docx         # 由标题生成书签
+wps2pdf --pdfa 报告.docx              # 生成 PDF/A
+wps2pdf --password 123 加密.docx      # 打开加密文档
+wps2pdf --to txt 报告.docx            # 另存为 docx/doc/rtf/txt/html/odt
+wps2pdf --to csv 表格.xls             # 表格另存 xlsx/xls/csv
+wps2pdf --to pptx 演示.pptx           # 演示另存 pptx/ppt
+wps2pdf --retry 3 报告.docx           # 失败重试
+wps2pdf --jobs 4 目录/                # 并行
+```
+
+### PDF 工具
+
+```bash
+wps2pdf merge -o 合.pdf a.pdf b.pdf
+wps2pdf split -o 目录/ a.pdf
+wps2pdf extract 1-3,5 -o 摘录.pdf a.pdf
+wps2pdf encrypt --password 123 -o 加密.pdf a.pdf
+wps2pdf decrypt --password 123 -o 解密.pdf 加密.pdf
+wps2pdf compress --level screen -o 小.pdf 大.pdf
+wps2pdf info a.pdf
+wps2pdf fonts check a.docx
+```
+
+批量时 `-o` 视为目录：
+
+```bash
+wps2pdf compress -o 输出目录/ a.pdf b.pdf c.pdf
+```
+
+### 帮助
+
+```bash
+wps2pdf --help
+wps2pdf --version
+```
+
+## 配置
+
+`~/.config/wps2pdf/config`：
+
+```bash
+WPS2PDF_JOBS=1          # 默认并行数
+WPS2PDF_RETRY=1         # 失败重试
+WPS2PDF_USE_XVFB=1      # 1=用 Xvfb，0=用当前桌面
+```
+
+命令行参数优先于配置。
+
+## 工作原理
+
+- 通过 WPS 提供的 RPC 接口启动 `office6/wps|et|wpp` 进程；
+- 每个 worker 使用独立的 HOME 和 Xvfb，避免相互干扰；
+- 转换完成后清理进程和临时目录；
+- PDF 加工由 `poppler-utils` 和 `ghostscript` 完成。
+
+## 已知限制
+
+- 需要已安装 WPS Office；建议 12.1 系列（`install.sh` 会优先使用系统库，
+  版本不匹配时从 SDK 包获取兼容的运行库）。
+- WPS 在高并发下偶发内部崩溃，工具会自动重建连接重试；串行最稳定。
+- `--pdfa` 的 PDF/A 由 Ghostscript 后处理，字体会被重写。
+- 页码范围只支持一个连续区间。
+- 无 GUI 环境依赖 Xvfb。
+
+## 许可
+
+- 本项目代码：MIT（见 `LICENSE`）
+- 第三方组件与分发注意：见 `LEGAL.md`、`NOTICE`
+
+本项目不包含 WPS 的 SDK 头文件、运行库、字体或安装包；
+安装时由脚本从公开来源获取。

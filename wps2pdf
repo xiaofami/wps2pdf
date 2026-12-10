@@ -1,0 +1,614 @@
+#!/bin/bash
+# wps2pdf —— 纯 C++ 后端（不依赖 pywpsrpc）
+# 转换 Writer / ET / WPP，统一进程池并行；另含 PDF 合并/拆分/加密/信息
+set -uo pipefail
+
+ORIG_HOME="$HOME"
+WFONT="$ORIG_HOME/.local/libexec/wps2pdf/wpsfont"
+[ -x "$WFONT" ] || WFONT=wpsfont
+BASE="$ORIG_HOME/.local/share/wps2pdf/cpp"
+RUN="$ORIG_HOME/.local/libexec/wps2pdf"
+WPS=/opt/kingsoft/wps-office/office6
+BINW="$ORIG_HOME/.local/bin/wps2pdf-cpp"
+BINE="$RUN/wps2pdf-et"
+BINP="$RUN/wps2pdf-ppt"
+
+CONF="$ORIG_HOME/.config/wps2pdf/config"
+WPS2PDF_JOBS=1
+WPS2PDF_RETRY=1
+WPS2PDF_USE_XVFB=1
+[ -f "$CONF" ] && . "$CONF"
+
+OUT=""
+OVERWRITE=0
+PAGES=""
+BOOKMARKS=0
+TO=""
+PDFA=0
+PASSWORD=""
+RETRY=${WPS2PDF_RETRY:-1}
+JOBS=${WPS2PDF_JOBS:-1}
+USE_XVFB=${WPS2PDF_USE_XVFB:-1}
+MERGE=0
+SPLIT=0
+ENCRYPT=0
+DECRYPT=0
+COMPRESS=0
+COMPRESS_LEVEL=ebook
+EXTRACT=""
+INFO=0
+CHECK=0
+FORCEALL=0
+HELP=0
+SHOW_VERSION=0
+FILES=()
+
+# 子命令：wps2pdf merge/split/... 翻译成内部选项，兼容旧写法
+if [ $# -gt 0 ]; then
+    case "$1" in
+        convert) shift ;;
+        merge) shift; set -- --merge "$@" ;;
+        split) shift; set -- --split "$@" ;;
+        extract) shift; set -- --extract-pages "$@" ;;
+        encrypt) shift; set -- --encrypt "$@" ;;
+        decrypt) shift; set -- --decrypt "$@" ;;
+        compress) shift; set -- --compress "$@" ;;
+        info) shift; set -- --info "$@" ;;
+        fonts)
+            shift
+            case "${1:-}" in
+                check) shift; set -- --check-fonts "$@" ;;
+
+                *) set -- --check-fonts "$@" ;;
+            esac ;;
+    esac
+fi
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        -h|--help) HELP=1; shift ;;
+        -V|--version) SHOW_VERSION=1; shift ;;
+        -o|--outdir)
+            [ $# -ge 2 ] || { echo "-o 缺少参数" >&2; exit 2; }
+            OUT="$2"; shift 2 ;;
+        -y|--overwrite) OVERWRITE=1; shift ;;
+        --pages)
+            [ $# -ge 2 ] || { echo "--pages 缺少参数" >&2; exit 2; }
+            PAGES="$2"; shift 2 ;;
+        --bookmarks) BOOKMARKS=1; shift ;;
+        --to)
+            [ $# -ge 2 ] || { echo "--to 缺少参数" >&2; exit 2; }
+            TO="$2"; shift 2 ;;
+        --pdfa) PDFA=1; shift ;;
+        --password)
+            [ $# -ge 2 ] || { echo "--password 缺少参数" >&2; exit 2; }
+            PASSWORD="$2"; shift 2 ;;
+
+        --retry)
+            [ $# -ge 2 ] || { echo "--retry 缺少参数" >&2; exit 2; }
+            RETRY="$2"; shift 2 ;;
+        --jobs)
+            [ $# -ge 2 ] || { echo "--jobs 缺少参数" >&2; exit 2; }
+            JOBS="$2"; shift 2 ;;
+        --merge) MERGE=1; shift ;;
+        --split) SPLIT=1; shift ;;
+        --encrypt) ENCRYPT=1; shift ;;
+        --decrypt) DECRYPT=1; shift ;;
+        --compress) COMPRESS=1; shift ;;
+        --level)
+            [ $# -ge 2 ] || { echo "--level 缺少参数" >&2; exit 2; }
+            COMPRESS_LEVEL="$2"; shift 2 ;;
+        --compress-level)
+            [ $# -ge 2 ] || { echo "--compress-level 缺少参数" >&2; exit 2; }
+            COMPRESS_LEVEL="$2"; shift 2 ;;
+        --extract-pages)
+            [ $# -ge 2 ] || { echo "--extract-pages 缺少参数" >&2; exit 2; }
+            EXTRACT="$2"; shift 2 ;;
+        --info) INFO=1; shift ;;
+        --check-fonts) CHECK=1; shift ;;
+
+        *) FILES+=("$1"); shift ;;
+    esac
+done
+
+help_text() {
+cat <<'HELP'
+wps2pdf —— 用 WPS 原生引擎转换 Office 文档，并附带常用 PDF 工具
+
+用法:
+  wps2pdf [选项] 文件...                 转换（默认动作）
+  wps2pdf merge [选项] PDF...            合并
+  wps2pdf split [选项] PDF               拆分
+  wps2pdf extract [选项] 范围 PDF        按页提取，范围如 1-3,5
+  wps2pdf encrypt [选项] PDF             加密
+  wps2pdf decrypt [选项] PDF             解密
+  wps2pdf compress [选项] PDF            压缩
+  wps2pdf info 文件...                   查看信息
+  wps2pdf fonts check 文件...            字体嵌入许可体检
+
+转换选项:
+  -o, --outdir DIR      输出目录（默认与源文件同目录）
+  -y, --overwrite       覆盖已存在
+  --pages N-M           页码范围（Writer）
+  --bookmarks           标题书签（Writer）
+  --pdfa                PDF/A
+  --to FORMAT           另存：docx/doc/rtf/txt/html/odt/xlsx/xls/csv/pptx/ppt
+  --password PW         打开加密文档的口令
+  --jobs N              并行数（默认 1）
+  --retry N             失败重试（默认 1）
+
+PDF 工具选项:
+  -o, --outdir FILE     输出文件（merge/encrypt/decrypt/compress/extract）
+  -o, --outdir DIR      输出目录（split）
+  --password PW         encrypt/decrypt 的口令
+  --level LEVEL         compress 级别：screen/ebook/printer/prepress
+  --pages 范围          extract 的页码范围（也可直接跟位置参数）
+
+字体:
+  --check-fonts         同 fonts check
+  --force-embed-all     发布版不支持（仅提示）
+
+其他:
+  -h, --help            帮助
+  -V, --version         版本
+
+示例:
+  wps2pdf 报告.docx
+  wps2pdf -o out/ 报告.docx 表格.xlsx
+  wps2pdf --jobs 4 -y 目录/
+  wps2pdf --pages 2-5 --bookmarks 合同.docx
+  wps2pdf --to txt 报告.docx
+  wps2pdf merge -o 合.pdf a.pdf b.pdf
+  wps2pdf extract 1-3,5 -o 摘录.pdf a.pdf
+  wps2pdf compress --level screen -o 小.pdf 大.pdf
+  wps2pdf encrypt --password 123 -o 加密.pdf a.pdf
+  wps2pdf info 报告.docx
+  wps2pdf fonts check 目录/
+
+旧写法（--merge/--split/--encrypt...）仍然可用。
+退出码: 0 成功 / 1 有失败或缺依赖 / 2 参数错误
+HELP
+}
+
+if [ "$HELP" = 1 ]; then
+    help_text
+    exit 0
+fi
+if [ "$SHOW_VERSION" = 1 ]; then
+    echo "wps2pdf 1.1 (C++ WPS backend)"
+    exit 0
+fi
+
+if [ ${#FILES[@]} -eq 0 ]; then
+    help_text >&2
+    exit 2
+fi
+ "$JOBS" -ge 1 ] 2>/dev/null || JOBS=1
+[ "$RETRY" -ge 1 ] 2>/dev/null || RETRY=1
+
+# 记录单个目录输入，用于保持子目录结构
+ROOT=""
+if [ ${#FILES[@]} -eq 1 ] && [ -d "${FILES[0]}" ]; then
+    ROOT=$(realpath "${FILES[0]}")
+fi
+
+# 展开目录（只取 Office 文件，跳过 . 和 ~ 开头的临时文件）
+EXPANDED=()
+for f in "${FILES[@]}"; do
+    if [ -d "$f" ]; then
+        while IFS= read -r p; do
+            b=$(basename "$p")
+            case "$b" in .*|~*) continue ;; esac
+            EXPANDED+=("$p")
+        done < <(find "$f" -type f 2>/dev/null | sort)
+    else
+        EXPANDED+=("$f")
+    fi
+done
+FILES=("${EXPANDED[@]}")
+
+require_tool() {
+    local t="$1" pkg="$2"
+    command -v "$t" >/dev/null 2>&1 && return 0
+    echo "错误：缺少外部工具 $t（功能依赖它）" >&2
+    echo "      安装：sudo apt install $pkg" >&2
+    exit 1
+}
+
+
+# ---------------- 字体（纯 bash + wpsfont） ----------------
+doc_fonts() {
+    local f="$1" ext
+    ext=$(ext_of "$f")
+    case "$ext" in
+        docx|docm|dotx|dotm)
+            unzip -p "$f" word/fontTable.xml word/document.xml word/styles.xml 2>/dev/null |
+                sed 's/<w:lang[^>]*>//g' |
+                grep -oE '<w:font w:name="[^"]+"|<w:rFonts[^>]*>' |
+                grep -oE 'w:(ascii|hAnsi|eastAsia|name)="[^"]+"' |
+                sed -E 's/.*="([^"]+)"/\1/' ;;
+        xlsx|xlsm)
+            unzip -p "$f" xl/styles.xml 2>/dev/null |
+                grep -oE '<name val="[^"]+"' | sed -E 's/.*="([^"]+)"/\1/' ;;
+        pptx|pptm)
+            unzip -p "$f" 'ppt/*/*.xml' 2>/dev/null |
+                grep -oE 'typeface="[^"]+"' | sed -E 's/typeface="([^"]+)"/\1/' ;;
+        *) return 1 ;;
+    esac | grep -v '^+' | grep -v '^$' | sort -u
+}
+
+system_restricted_fonts() {
+    fc-list --format '%{file}\n' 2>/dev/null | sort -u | while IFS= read -r p; do
+        [ -f "$p" ] || continue
+        "$WFONT" check "$p" >/dev/null 2>&1 || printf '%s\n' "$p"
+    done
+}
+
+check_fonts() {
+    local f n p bad total=0 bad_total=0 sysdone=0 fonts
+    for f in "$@"; do
+        total=$((total + 1))
+        bad=0
+        if fonts=$(doc_fonts "$f" 2>/dev/null) && [ -n "$fonts" ]; then
+            while IFS= read -r n; do
+                [ -n "$n" ] || continue
+                p=$(fc-match -f '%{file}' "$n" 2>/dev/null)
+                [ -n "$p" ] && [ -f "$p" ] || continue
+                if ! "$WFONT" check "$p" >/dev/null 2>&1; then
+                    [ "$bad" = 0 ] && { echo "受限 $f"; bad=1; bad_total=$((bad_total + 1)); }
+                    echo "       $n  ->  $p"
+                fi
+            done <<< "$fonts"
+            [ "$bad" = 0 ] && echo "OK   $f"
+        else
+            if [ "$sysdone" = 0 ]; then
+                echo "?    $f（老格式，无法解析；检查系统受限字体）"
+                system_restricted_fonts | while IFS= read -r p; do
+                    [ -n "$p" ] && echo "       系统受限: $p"
+                done
+                sysdone=1
+            else
+                echo "?    $f（老格式，无法解析字体）"
+            fi
+        fi
+    done
+    echo ""
+    echo "含受限字体的文档: $bad_total / $total"
+}
+
+pages_for_range() {
+    local range="$1" part
+    tr ',' '\n' <<< "$range" | while IFS= read -r part; do
+        part="${part// /}"
+        [ -n "$part" ] || continue
+        case "$part" in
+            *-*) seq "${part%%-*}" "${part##*-}" ;;
+            *) printf '%s\n' "$part" ;;
+        esac
+    done
+}
+
+ext_of() {
+    local e="${1##*.}"
+    printf '%s' "${e,,}"
+}
+
+is_writer() {
+    case "$(ext_of "$1")" in
+        doc|docx|wps|wpt|dot|dotx|dotm|rtf|odt|txt|html|htm|xml) return 0 ;;
+    esac
+    return 1
+}
+is_et() {
+    case "$(ext_of "$1")" in
+        xls|xlsx|xlsm|et|ett|csv|ods) return 0 ;;
+    esac
+    return 1
+}
+is_ppt() {
+    case "$(ext_of "$1")" in
+        ppt|pptx|pps|ppsx|dps|dpt|odp) return 0 ;;
+    esac
+    return 1
+}
+
+# ---------------- PDF 操作（不启动 WPS） ----------------
+if [ "$MERGE" = 1 ] || [ "$SPLIT" = 1 ] || [ "$ENCRYPT" = 1 ] ||
+   [ "$DECRYPT" = 1 ] || [ "$COMPRESS" = 1 ] || [ -n "$EXTRACT" ]; then
+    [ -n "$OUT" ] || { echo "--merge/--split/--encrypt 需要 -o" >&2; exit 2; }
+    if [ "$MERGE" = 1 ]; then
+        mkdir -p "$(dirname "$OUT")"
+        require_tool pdfunite poppler-utils
+        pdfunite "${FILES[@]}" "$OUT" && echo "OK   合并 ${#FILES[@]} 个文件 -> $OUT"
+        exit $?
+    elif [ "$SPLIT" = 1 ]; then
+        mkdir -p "$OUT"
+        base=$(basename "${FILES[0]}" .pdf)
+        require_tool pdfseparate poppler-utils
+        pdfseparate "${FILES[0]}" "$OUT/${base}_%03d.pdf" && \
+            echo "OK   拆分 ${FILES[0]} -> $OUT"
+        exit $?
+    elif [ "$DECRYPT" = 1 ] || [ "$COMPRESS" = 1 ] || [ -n "$EXTRACT" ] || [ "$ENCRYPT" = 1 ]; then
+        if { [ "$DECRYPT" = 1 ] || [ "$ENCRYPT" = 1 ]; } && [ -z "$PASSWORD" ]; then
+            echo "--decrypt/--encrypt 需要 --password" >&2; exit 2
+        fi
+        if [ "$COMPRESS" = 1 ]; then require_tool gs ghostscript; fi
+        if [ "$DECRYPT" = 1 ] || [ "$ENCRYPT" = 1 ]; then
+            require_tool gs ghostscript
+        fi
+        if [ -n "$EXTRACT" ]; then
+            require_tool pdfseparate poppler-utils
+            require_tool pdfunite poppler-utils
+        fi
+        # 多文件或 -o 以 / 结尾时视为目录
+        out_is_dir=0
+        [ ${#FILES[@]} -gt 1 ] && out_is_dir=1
+        case "$OUT" in */) out_is_dir=1; OUT="${OUT%/}" ;; esac
+        [ -d "$OUT" ] && out_is_dir=1
+        if [ "$out_is_dir" = 1 ]; then
+            mkdir -p "$OUT"
+        else
+            mkdir -p "$(dirname "$OUT")"
+        fi
+        rc=0
+        for f in "${FILES[@]}"; do
+            if [ "$out_is_dir" = 1 ]; then
+                dst="$OUT/$(basename "${f%.*}").pdf"
+            else
+                dst="$OUT"
+            fi
+            if [ "$ENCRYPT" = 1 ]; then
+                gs -sDEVICE=pdfwrite -sOwnerPassword="$PASSWORD" \
+                   -sUserPassword="$PASSWORD" -dNOPAUSE -dBATCH -q \
+                   -sOutputFile="$dst" "$f" || rc=1
+            elif [ "$DECRYPT" = 1 ]; then
+                gs -sDEVICE=pdfwrite -sPDFPassword="$PASSWORD" \
+                   -dNOPAUSE -dBATCH -q -sOutputFile="$dst" "$f" || rc=1
+            elif [ "$COMPRESS" = 1 ]; then
+                gs -sDEVICE=pdfwrite -dCompatibilityLevel=1.7 \
+                   -dPDFSETTINGS=/"$COMPRESS_LEVEL" -dNOPAUSE -dBATCH -q \
+                   -sOutputFile="$dst" "$f" || rc=1
+            else
+                tmpd=$(mktemp -d -t wps2pdf-extract.XXXXXX)
+                pdfseparate "$f" "$tmpd/p_%d.pdf" >/dev/null 2>&1
+                pagesel=()
+                for n in $(pages_for_range "$EXTRACT"); do
+                    [ -f "$tmpd/p_$n.pdf" ] && pagesel+=("$tmpd/p_$n.pdf")
+                done
+                if [ ${#pagesel[@]} -gt 0 ]; then
+                    pdfunite "${pagesel[@]}" "$dst" || rc=1
+                else
+                    rc=1
+                fi
+                rm -rf "$tmpd"
+            fi
+            [ $rc -eq 0 ] && echo "OK   $f -> $dst"
+        done
+        exit $rc
+    fi
+fi
+
+export LD_LIBRARY_PATH="$BASE/lib:$WPS${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+
+NATIVE_HOME="${WPS2PDF_NATIVE_HOME:-$ORIG_HOME/.local/share/wps2pdf/wpshome}"
+if [ ! -f "$NATIVE_HOME/.config/Kingsoft/Office.conf" ]; then
+    mkdir -p "$NATIVE_HOME/.config/Kingsoft"
+    [ -f "$ORIG_HOME/.config/Kingsoft/Office.conf" ] && \
+        cp "$ORIG_HOME/.config/Kingsoft/Office.conf" "$NATIVE_HOME/.config/Kingsoft/"
+fi
+
+make_home() {
+    local h="$NATIVE_HOME-w$$-$RANDOM"
+    mkdir -p "$h/.config/Kingsoft"
+    cp "$NATIVE_HOME/.config/Kingsoft/Office.conf" "$h/.config/Kingsoft/" 2>/dev/null || true
+    printf '%s' "$h"
+}
+
+TMPFONT=""
+
+# ---------------- 信息 / 体检 ----------------
+if [ "$CHECK" = 1 ]; then
+    check_fonts "${FILES[@]}"
+    exit 0
+fi
+
+if [ "$INFO" = 1 ]; then
+    rc=0
+    ih=$(make_home)
+    for f in "${FILES[@]}"; do
+        if [ "$(ext_of "$f")" = "pdf" ]; then
+            echo "=== $f"
+            require_tool pdfinfo poppler-utils
+            pdfinfo "$f" 2>&1 | grep -E 'Title|Author|Pages|Page size|Encrypted|PDF version' || rc=1
+        elif is_writer "$f"; then
+            env -u DISPLAY HOME="$ih" xvfb-run -a "$BINW" --info "$f" || rc=1
+        elif is_et "$f"; then
+            env -u DISPLAY HOME="$ih" xvfb-run -a "$BINE" --info "$f" || rc=1
+        elif is_ppt "$f"; then
+            env -u DISPLAY HOME="$ih" xvfb-run -a "$BINP" --info "$f" || rc=1
+        else
+            echo "SKIP $f (不支持的格式)"
+        fi
+    done
+    rm -rf "$ih"
+    exit $rc
+fi
+
+# ---------------- 转换（统一进程池） ----------------
+COMMON=()
+[ -n "$OUT" ] && COMMON+=(-o "$OUT")
+[ "$OVERWRITE" = 1 ] && COMMON+=(-y)
+[ -n "$PASSWORD" ] && COMMON+=(--password "$PASSWORD")
+[ -n "$TO" ] && COMMON+=(--to "$TO")
+
+EFF_RETRY=$RETRY
+[ "$JOBS" -gt 1 ] && [ "$EFF_RETRY" -lt 2 ] && EFF_RETRY=2
+[ "$EFF_RETRY" -gt 1 ] && COMMON+=(--retry "$EFF_RETRY")
+
+W_EXTRA=("${COMMON[@]}")
+[ -n "$PAGES" ] && W_EXTRA+=(--pages "$PAGES")
+[ "$BOOKMARKS" = 1 ] && W_EXTRA+=(--bookmarks)
+[ "$PDFA" = 1 ] && W_EXTRA+=(--pdfa)
+
+FAIL_LOG=$(mktemp -t wps2pdf-fail.XXXXXX)
+cleanup() {
+    rm -f "$FAIL_LOG" 2>/dev/null
+    [ -n "${TMPFONT:-}" ] && rm -rf "$TMPFONT" 2>/dev/null
+    [ -n "${NATIVE_HOME:-}" ] && rm -rf "$NATIVE_HOME"-w$$-* 2>/dev/null
+}
+trap cleanup EXIT
+
+run_tool() {
+    local bin="$1"; shift
+    [ -x "$bin" ] || { echo "缺少 $bin" >&2; return 1; }
+    local h
+    h=$(make_home)
+    local r=0
+    if [ "$USE_XVFB" = "0" ]; then
+        env HOME="$h" "$bin" ${EXTRA[@]+"${EXTRA[@]}"} "$@" || r=$?
+    else
+        env -u DISPLAY HOME="$h" xvfb-run -a -s "-screen 0 1600x1200x24" \
+            "$bin" ${EXTRA[@]+"${EXTRA[@]}"} "$@" \
+            2> >(tee -a "$FAIL_LOG" >&2) || r=$?
+    fi
+    # 清掉本 HOME 的残留 WPS 进程，等它退出后再删目录
+    local pid
+    for pid in $(pgrep -f 'office6/wps -automation' 2>/dev/null); do
+        if tr '\0' '\n' < "/proc/$pid/environ" 2>/dev/null | grep -qx "HOME=$h"; then
+            kill "$pid" 2>/dev/null || true
+        fi
+    done
+    local i
+    for i in 1 2 3 4; do
+        rm -rf "$h" 2>/dev/null && [ ! -d "$h" ] && break
+        chmod -R u+w "$h" 2>/dev/null
+        sleep 0.5
+    done
+    return $r
+}
+
+run_single() {
+    local f="$1" d="$2"
+    local extra=()
+    [ -n "$d" ] && extra+=(-o "$d")
+    [ "$OVERWRITE" = 1 ] && extra+=(-y)
+    [ -n "$PASSWORD" ] && extra+=(--password "$PASSWORD")
+    [ -n "$TO" ] && extra+=(--to "$TO")
+    [ "$EFF_RETRY" -gt 1 ] && extra+=(--retry "$EFF_RETRY")
+    local rc=0
+    if is_writer "$f"; then
+        [ -n "$PAGES" ] && extra+=(--pages "$PAGES")
+        [ "$BOOKMARKS" = 1 ] && extra+=(--bookmarks)
+        [ "$PDFA" = 1 ] && extra+=(--pdfa)
+        EXTRA=("${extra[@]}"); run_tool "$BINW" "$f" || rc=1
+    elif is_et "$f"; then
+        EXTRA=("${extra[@]}"); run_tool "$BINE" "$f" || rc=1
+    elif is_ppt "$f"; then
+        EXTRA=("${extra[@]}"); run_tool "$BINP" "$f" || rc=1
+    else
+        echo "SKIP $f (不支持的格式)"
+    fi
+    return $rc
+}
+
+# 一个 worker：按类型依次调用对应工具
+process_chunk_once() {
+    local files=("$@")
+    local w=() e=() p=()
+    local f
+    for f in "${files[@]}"; do
+        if is_writer "$f"; then w+=("$f")
+        elif is_et "$f"; then e+=("$f")
+        elif is_ppt "$f"; then p+=("$f")
+        else echo "SKIP $f (不支持的格式)"
+        fi
+    done
+    local rc=0
+    if [ ${#w[@]} -gt 0 ]; then
+        EXTRA=("${W_EXTRA[@]}")
+        run_tool "$BINW" "${w[@]}" || rc=1
+    fi
+    if [ ${#e[@]} -gt 0 ]; then
+        EXTRA=("${COMMON[@]}")
+        run_tool "$BINE" "${e[@]}" || rc=1
+    fi
+    if [ ${#p[@]} -gt 0 ]; then
+        EXTRA=("${COMMON[@]}")
+        run_tool "$BINP" "${p[@]}" || rc=1
+    fi
+    return $rc
+}
+
+process_chunk() {
+    local rc=0
+    process_chunk_once "$@" || rc=1
+    if [ $rc -ne 0 ]; then
+        echo "RETRY chunk（$# 个文件，rc=$rc）" >&2
+        sleep 2
+        process_chunk_once "$@" || rc=1
+    fi
+    return $rc
+}
+
+if [ -n "$ROOT" ]; then
+    declare -A DIRS=()
+    for f in "${FILES[@]}"; do
+        rel_dir=$(realpath --relative-to="$ROOT" "$(dirname "$f")" 2>/dev/null)
+        if [ -n "$OUT" ]; then
+            d="$OUT"
+            [ "$rel_dir" != "." ] && d="$OUT/$rel_dir"
+        else
+            d="$(dirname "$f")"
+        fi
+        DIRS["$d"]+="$f"$'\n'
+    done
+    DPIDS=()
+    idx=0
+    for d in "${!DIRS[@]}"; do
+        mapfile -t chunk < <(printf '%s' "${DIRS[$d]}")
+        [ ${#chunk[@]} -eq 0 ] && continue
+        (
+            for f in "${chunk[@]}"; do
+                run_single "$f" "$d" || exit 1
+            done
+        ) &
+        DPIDS+=($!)
+        idx=$((idx + 1))
+        if [ $((idx % JOBS)) -eq 0 ]; then
+            wait -n 2>/dev/null || true
+        fi
+    done
+    RC=0
+    for p in ${DPIDS[@]+"${DPIDS[@]}"}; do
+        wait "$p" || RC=1
+    done
+    exit $RC
+fi
+
+N=${#FILES[@]}
+JOBS_EFF=$JOBS
+[ $JOBS_EFF -gt $N ] && JOBS_EFF=$N
+[ $JOBS_EFF -lt 1 ] && JOBS_EFF=1
+
+PIDS=()
+for ((i = 0; i < JOBS_EFF; i++)); do
+    chunk=()
+    for ((j = i; j < N; j += JOBS_EFF)); do
+        chunk+=("${FILES[j]}")
+    done
+    [ ${#chunk[@]} -eq 0 ] && continue
+    ( sleep $((i * 3)); process_chunk "${chunk[@]}" ) &
+    PIDS+=($!)
+done
+
+RC=0
+for p in ${PIDS[@]+"${PIDS[@]}"}; do
+    wait "$p" || RC=1
+done
+sleep 0.2
+if [ -s "$FAIL_LOG" ]; then
+    echo ""
+    echo "==== 失败清单 ===="
+    grep '^FAIL' "$FAIL_LOG" | sort -u
+fi
+exit $RC

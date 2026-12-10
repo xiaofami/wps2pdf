@@ -1,0 +1,7 @@
+backup/
+cpp/lib/
+wpshome*/
+__pycache__/
+*.pyc
+*.pdf
+*.tmp

@@ -143,7 +143,7 @@ WPS2PDF_XCLOSE_DELAY=1  # 转换结束后延迟多久关闭 X（秒），0=立�
 ## WPS 崩溃修复（可选）
 
 WPS 在 X 不可用（连接失败、Xvfb 关闭）时，创建平台对象会失败，而部分代码
-没有判空就解引用，表现为 `transerr` 段错误。本项目对四处做了最小补丁：
+没有判空就解引用，表现为 `transerr` 段错误。本项目对五处做了最小补丁：
 
 | 库 | 偏移 | 函数 | 补丁 |
 |---|---|---|---|
@@ -151,6 +151,7 @@ WPS 在 X 不可用（连接失败、Xvfb 关闭）时，创建平台对象会�
 | `libQt5GuiKso.so` | `0x12116e` | `eventDispatcherReady` | 跳过 dispatcher 调用 |
 | `libQt5GuiKso.so` | `0x11d468` | `init` 的 `platform_theme` | 跳到已有的 NULL 分支 |
 | `libQt5GuiKso.so` | `0x11d4f1` | `init` 的 themeHint | 跳过主题提示 |
+| `libQt5GuiKso.so` | `0x11aef4` | `QSessionManager` 构造 | 跳过 sessionManager |
 | `libQt5CoreKso.so` | `0x25ff5e` | `QCoreApplicationPrivate::init` | 跳过 `moveToThread/setParent` |
 
 所有补丁只在指针为空时改变行为，正常路径的指令和地址不变；代码写在原有的

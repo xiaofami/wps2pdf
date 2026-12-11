@@ -150,6 +150,7 @@ WPS 在 X 不可用（连接失败、Xvfb 关闭）时，创建平台对象会�
 | `libQt5GuiKso.so` | `0x12113e` | `createEventDispatcher` | 空指针时返回 NULL |
 | `libQt5GuiKso.so` | `0x12116e` | `eventDispatcherReady` | 跳过 dispatcher 调用 |
 | `libQt5GuiKso.so` | `0x11d468` | `init` 的 `platform_theme` | 跳到已有的 NULL 分支 |
+| `libQt5GuiKso.so` | `0x11d4f1` | `init` 的 themeHint | 跳过主题提示 |
 | `libQt5CoreKso.so` | `0x25ff5e` | `QCoreApplicationPrivate::init` | 跳过 `moveToThread/setParent` |
 
 所有补丁只在指针为空时改变行为，正常路径的指令和地址不变；代码写在原有的

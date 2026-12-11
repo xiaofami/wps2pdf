@@ -513,10 +513,10 @@ run_tool() {
         fi
     done
     local i
-    for i in 1 2 3 4; do
+    for i in 1 2; do
         rm -rf "$h" 2>/dev/null && [ ! -d "$h" ] && break
         chmod -R u+w "$h" 2>/dev/null
-        sleep 0.5
+        sleep 0.2
     done
     return $r
 }

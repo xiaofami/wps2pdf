@@ -47,7 +47,7 @@ if [ -f "$QT_ORIG" ]; then
     fi
 fi
 # 补丁在位时不需要延迟关闭 X；未打补丁保留 1 秒兜底
-XCLOSE_EFF=${WPS2PDF_XCLOSE_DELAY:-$([ "$QT_PATCHED" = 1 ] && printf 0 || printf 1)}
+XCLOSE_EFF=${WPS2PDF_XCLOSE_DELAY:-1}
 
 OUT=""
 OVERWRITE=0

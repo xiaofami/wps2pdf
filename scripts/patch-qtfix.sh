@@ -15,6 +15,7 @@
 #   libQt5WidgetsKso.so
 #     6) QApplicationPrivate::init 的 platform_theme (0x199c4b)
 #     7) QApplicationPrivate::desktopStyleKey 的 platform_theme (0x19bc80)
+#     8) QApplicationPrivate::init 的 eventDispatcher (0x199c7a)
 #   libQt5CoreKso.so
 #     4) QCoreApplicationPrivate::init 的 eventDispatcher (0x25ff5e)
 #
@@ -57,7 +58,8 @@ case "${1:-}" in
     lw=0
     is_patched "$WIDGETS" 0x199c4b && lw=1
     is_patched "$WIDGETS" 0x19bc80 && lw=2
-    say "WidgetsKso 补丁级别: $lw/2"
+    is_patched "$WIDGETS" 0x199c7a && lw=3
+    say "WidgetsKso 补丁级别: $lw/3"
     [ -f "$ORIG_GUI" ] && say "备份: $STORE/orig/" || say "备份: 无"
     exit 0 ;;
 --rollback)
@@ -96,7 +98,7 @@ if [ ! -f "$ORIG_GUI" ] || [ ! -f "$ORIG_CORE" ] || [ ! -f "$ORIG_WIDGETS" ]; th
 fi
 
 say "== 编译补丁工具"
-for t in patch-qtfix patch-qtfix2 patch-qtfix3 patch-qtfix4 patch-qtfix5 patch-corekso patch-widgets patch-widgets2; do
+for t in patch-qtfix patch-qtfix2 patch-qtfix3 patch-qtfix4 patch-qtfix5 patch-corekso patch-widgets patch-widgets2 patch-widgets3; do
     gcc -O2 -Wall -o "$STORE/build/$t" "$ROOT/tools/$t.c"
 done
 
@@ -116,11 +118,12 @@ is_patched "$STORE/build/core.so" 0x25ff57 || die "CoreKso 补丁生成校验失
 
 say "== 生成 WidgetsKso 补丁"
 w="$ORIG_WIDGETS"
-for t in patch-widgets patch-widgets2; do
+for t in patch-widgets patch-widgets2 patch-widgets3; do
     "$STORE/build/$t" "$w" "$STORE/build/w-$t.so"
     w="$STORE/build/w-$t.so"
 done
-is_patched "$w" 0x199c4b && is_patched "$w" 0x19bc80 || die "WidgetsKso 补丁生成校验失败"
+is_patched "$w" 0x199c4b && is_patched "$w" 0x19bc80 && is_patched "$w" 0x199c7a \
+    || die "WidgetsKso 补丁生成校验失败"
 
 say "== 安装"
 sudo cp "$g" "$GUI"

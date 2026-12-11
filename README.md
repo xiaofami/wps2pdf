@@ -127,9 +127,9 @@ WPS2PDF_TIMEOUT=300     # 单个转换超时（秒）
 WPS2PDF_XCLOSE_DELAY=1  # 转换结束后延迟多久关闭 X（秒），0=立即关闭
 ```
 
-`WPS2PDF_XCLOSE_DELAY`：转换结束后延迟关闭 X 的秒数。默认按补丁状态自动选择：
-崩溃补丁在位时为 0（不延迟），未打补丁时为 1（兜底）。补丁已覆盖正常使用中的
-崩溃点，所以打了补丁不需要这段等待。
+`WPS2PDF_XCLOSE_DELAY`：转换结束后延迟关闭 X 的秒数，默认 1。WPS 在转换结束时
+仍有子进程在连接 X，立即关闭会进入初始化失败路径；延迟 1 秒可避免这类残余崩溃，
+代价是每个 worker 多 1 秒。设为 0 可关闭。
 
 命令行参数优先于配置。
 
@@ -143,7 +143,7 @@ WPS2PDF_XCLOSE_DELAY=1  # 转换结束后延迟多久关闭 X（秒），0=立�
 ## WPS 崩溃修复（可选）
 
 WPS 在 X 不可用（连接失败、Xvfb 关闭）时，创建平台对象会失败，而部分代码
-没有判空就解引用，表现为 `transerr` 段错误。本项目对七处做了最小补丁：
+没有判空就解引用，表现为 `transerr` 段错误。本项目对九处做了最小补丁：
 
 | 库 | 偏移 | 函数 | 补丁 |
 |---|---|---|---|
@@ -155,6 +155,7 @@ WPS 在 X 不可用（连接失败、Xvfb 关闭）时，创建平台对象会�
 | `libQt5CoreKso.so` | `0x25ff5e` | `QCoreApplicationPrivate::init` | 跳过 `moveToThread/setParent` |
 | `libQt5WidgetsKso.so` | `0x199c4b` | `QApplicationPrivate::init` 的 `platform_theme` | 跳到已有 NULL 分支 |
 | `libQt5WidgetsKso.so` | `0x19bc80` | `QApplicationPrivate::desktopStyleKey` | 跳到已有 NULL 分支 |
+| `libQt5WidgetsKso.so` | `0x199c7a` | `QApplicationPrivate::init` 的 eventDispatcher | 跳过 posted events |
 
 所有补丁只在指针为空时改变行为，正常路径的指令和地址不变；代码写在原有的
 对齐填充区，不改变文件大小和函数布局。仅适用于 **WPS 12.8.2**，工具会校验

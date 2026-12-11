@@ -143,15 +143,22 @@ WPS2PDF_XCLOSE_DELAY=1  # 转换结束后延迟多久关闭 X（秒），0=立�
 
 ## WPS 崩溃修复（可选）
 
-`transerr` 在 X 连接失败时，`libQt5GuiKso.so` 的 `createEventDispatcher`
-会解引用空指针（偏移 `0x12113e`），表现为转换进程直接段错误。
+WPS 在 X 不可用（连接失败、Xvfb 关闭）时，创建平台对象会失败，而部分代码
+没有判空就解引用，表现为 `transerr` 段错误。本项目对四处做了最小补丁：
 
-`tools/patch-qtfix.c` 做一处最小补丁：仅当 `platform_integration` 为空时
-返回 NULL，正常路径行为不变。仅适用于 **WPS 12.8.2** 的
-`libQt5GuiKso.so.5.12.12`（工具会校验原指令，版本不符时拒绝执行）。
+| 库 | 偏移 | 函数 | 补丁 |
+|---|---|---|---|
+| `libQt5GuiKso.so` | `0x12113e` | `createEventDispatcher` | 空指针时返回 NULL |
+| `libQt5GuiKso.so` | `0x12116e` | `eventDispatcherReady` | 跳过 dispatcher 调用 |
+| `libQt5GuiKso.so` | `0x11d468` | `init` 的 `platform_theme` | 跳到已有的 NULL 分支 |
+| `libQt5CoreKso.so` | `0x25ff5e` | `QCoreApplicationPrivate::init` | 跳过 `moveToThread/setParent` |
+
+所有补丁只在指针为空时改变行为，正常路径的指令和地址不变；代码写在原有的
+对齐填充区，不改变文件大小和函数布局。仅适用于 **WPS 12.8.2**，工具会校验
+原指令，版本不符时拒绝执行。
 
 ```bash
-sudo ./scripts/patch-qtfix.sh          # 打补丁，自动备份原始库
+sudo ./scripts/patch-qtfix.sh          # 打全部补丁，自动备份原始库
 ./scripts/patch-qtfix.sh --check       # 查看状态
 sudo ./scripts/patch-qtfix.sh --rollback
 ```
@@ -161,9 +168,9 @@ sudo ./scripts/patch-qtfix.sh --rollback
 - 修改的是系统目录下的 WPS 库，需要 root；原始库备份在
   `~/.local/share/wps2pdf/qtfix/orig/`；
 - 会同步更新 WPS 的 `md5sums.txt`，否则自检可能报告文件损坏；
-- WPS 升级会覆盖该库，升级后需重新执行；
-- 只处理 `0x12113e` 一处。WPS 还有其他崩溃点（认证 SDK、Qt Core 初始化），
-  不在本补丁范围内，工具侧的自动重试仍是必要的兜底。
+- WPS 升级会覆盖这两个库，升级后需重新执行（`wps2pdf` 启动时会提示）；
+- 认证 SDK（`libkintranetauthsdk.so`）的崩溃点未处理，属于极端场景，
+  工具侧的自动重试仍是兜底。
 
 ## 已知限制
 

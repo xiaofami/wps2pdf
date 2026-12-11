@@ -132,7 +132,7 @@ WPS2PDF_TIMEOUT=300     # 单个转换超时（秒）
 
 - 通过 WPS 提供的 RPC 接口启动 `office6/wps|et|wpp` 进程；
 - 整次运行共享一个 Xvfb，转换期间不关闭（避免 X 消失导致子进程崩溃）；
-- 每个 worker 使用独立的 HOME，避免相互干扰；
+- 转换使用独立的 HOME，结束后清理；
 - 转换完成后清理进程和临时目录；
 - PDF 加工由 `poppler-utils` 和 `ghostscript` 完成。
 

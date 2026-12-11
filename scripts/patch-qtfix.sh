@@ -10,6 +10,7 @@
 #     1) QGuiApplicationPrivate::createEventDispatcher  (0x12113e)
 #     2) QGuiApplicationPrivate::eventDispatcherReady   (0x12116e)
 #     3) QGuiApplicationPrivate::init 的 platform_theme (0x11d468)
+#     4) QGuiApplicationPrivate::init 的 themeHint 段 (0x11d4f1)
 #   libQt5CoreKso.so
 #     4) QCoreApplicationPrivate::init 的 eventDispatcher (0x25ff5e)
 #
@@ -37,13 +38,14 @@ gui_level() {
     local n=0
     is_patched "$GUI" 0x12113e && n=1 || { echo 0; return; }
     is_patched "$GUI" 0x12116e && n=2 || { echo 1; return; }
-    is_patched "$GUI" 0x11d468 && echo 3 || echo 2
+    is_patched "$GUI" 0x11d468 || { echo 2; return; }
+    is_patched "$GUI" 0x11d4f1 && echo 4 || echo 3
 }
 
 case "${1:-}" in
 --check)
     lv=$(gui_level)
-    say "GuiKso 补丁级别: $lv/3"
+    say "GuiKso 补丁级别: $lv/4"
     if is_patched "$CORE" 0x25ff57; then say "CoreKso 补丁: 已打"; else say "CoreKso 补丁: 未打"; fi
     [ -f "$ORIG_GUI" ] && say "备份: $STORE/orig/" || say "备份: 无"
     exit 0 ;;
@@ -79,17 +81,18 @@ if [ ! -f "$ORIG_GUI" ] || [ ! -f "$ORIG_CORE" ]; then
 fi
 
 say "== 编译补丁工具"
-for t in patch-qtfix patch-qtfix2 patch-qtfix3 patch-corekso; do
+for t in patch-qtfix patch-qtfix2 patch-qtfix3 patch-qtfix4 patch-corekso; do
     gcc -O2 -Wall -o "$STORE/build/$t" "$ROOT/tools/$t.c"
 done
 
 say "== 生成 GuiKso 补丁"
 g="$ORIG_GUI"
-for t in patch-qtfix patch-qtfix2 patch-qtfix3; do
+for t in patch-qtfix patch-qtfix2 patch-qtfix3 patch-qtfix4; do
     "$STORE/build/$t" "$g" "$STORE/build/gui-$t.so"
     g="$STORE/build/gui-$t.so"
 done
-is_patched "$g" 0x12113e && is_patched "$g" 0x12116e && is_patched "$g" 0x11d468 \
+is_patched "$g" 0x12113e && is_patched "$g" 0x12116e && \
+    is_patched "$g" 0x11d468 && is_patched "$g" 0x11d4f1 \
     || die "GuiKso 补丁生成校验失败"
 
 say "== 生成 CoreKso 补丁"

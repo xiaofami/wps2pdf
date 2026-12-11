@@ -124,12 +124,12 @@ WPS2PDF_JOBS=1          # 默认并行数
 WPS2PDF_RETRY=1         # 失败重试
 WPS2PDF_USE_XVFB=1      # 1=用 Xvfb，0=用当前桌面
 WPS2PDF_TIMEOUT=300     # 单个转换超时（秒）
-WPS2PDF_XCLOSE_DELAY=1  # 转换结束后延迟多久关闭 X（秒），0=立即关闭
+WPS2PDF_XCLOSE_DELAY=5  # 转换结束后延迟多久关闭 X（秒），0=立即关闭
 ```
 
-`WPS2PDF_XCLOSE_DELAY`：转换结束后延迟关闭 X 的秒数，默认 1。WPS 在转换结束时
-仍有子进程在连接 X，立即关闭会进入初始化失败路径；延迟 1 秒可避免这类残余崩溃，
-代价是每个 worker 多 1 秒。设为 0 可关闭。
+`WPS2PDF_XCLOSE_DELAY`：转换结束后延迟关闭 X 的秒数，默认 5。WPS 在转换结束时
+仍有子进程在连接 X，立即关闭会进入初始化失败路径；实测 5 秒可完全避免这类残余
+崩溃（1~2 秒只能降低概率），代价是每个 worker 多 5 秒。设为 0 可关闭。
 
 命令行参数优先于配置。
 

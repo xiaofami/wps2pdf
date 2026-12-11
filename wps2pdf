@@ -47,7 +47,7 @@ if [ -f "$QT_ORIG" ]; then
     fi
 fi
 # 补丁在位时不需要延迟关闭 X；未打补丁保留 1 秒兜底
-XCLOSE_EFF=${WPS2PDF_XCLOSE_DELAY:-1}
+XCLOSE_EFF=${WPS2PDF_XCLOSE_DELAY:-5}
 
 OUT=""
 OVERWRITE=0
@@ -498,7 +498,7 @@ run_tool() {
         env HOME="$h" "$bin" ${EXTRA[@]+"${EXTRA[@]}"} "$@" || r=$?
     else
         env -u DISPLAY HOME="$h" WPS2PDF_XCLOSE_DELAY="$XCLOSE_EFF" xvfb-run -a -s "-screen 0 1600x1200x24" \
-            sh -c '"$@"; rc=$?; sleep "${WPS2PDF_XCLOSE_DELAY:-1}"; exit $rc' sh \
+            sh -c '"$@"; rc=$?; for p in $(pgrep -x transerr 2>/dev/null); do tr "\\0" "\\n" < "/proc/$p/environ" 2>/dev/null | grep -qx "HOME=$HOME" && kill -9 "$p" 2>/dev/null; done; sleep "${WPS2PDF_XCLOSE_DELAY:-1}"; exit $rc' sh \
             "$bin" ${EXTRA[@]+"${EXTRA[@]}"} "$@" \
             2> >(tee -a "$FAIL_LOG" >&2) || r=$?
     fi

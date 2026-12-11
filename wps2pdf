@@ -584,6 +584,39 @@ process_chunk() {
     return $rc
 }
 
+# 目录模式下按类型分组，一次调用处理多个文件（复用同一个服务进程）
+run_dir_chunk() {
+    local d="$1"; shift
+    local w=() e=() p=() f
+    for f in "$@"; do
+        if is_writer "$f"; then w+=("$f")
+        elif is_et "$f"; then e+=("$f")
+        elif is_ppt "$f"; then p+=("$f")
+        else echo "SKIP $f (不支持的格式)"
+        fi
+    done
+    local base=(-o "$d")
+    [ "$OVERWRITE" = 1 ] && base+=(-y)
+    [ -n "$PASSWORD" ] && base+=(--password "$PASSWORD")
+    [ -n "$TO" ] && base+=(--to "$TO")
+    [ "$EFF_RETRY" -gt 1 ] && base+=(--retry "$EFF_RETRY")
+    local rc=0
+    if [ ${#w[@]} -gt 0 ]; then
+        local x=("${base[@]}")
+        [ -n "$PAGES" ] && x+=(--pages "$PAGES")
+        [ "$BOOKMARKS" = 1 ] && x+=(--bookmarks)
+        [ "$PDFA" = 1 ] && x+=(--pdfa)
+        EXTRA=("${x[@]}"); run_tool "$BINW" "${w[@]}" || rc=1
+    fi
+    if [ ${#e[@]} -gt 0 ]; then
+        EXTRA=("${base[@]}"); run_tool "$BINE" "${e[@]}" || rc=1
+    fi
+    if [ ${#p[@]} -gt 0 ]; then
+        EXTRA=("${base[@]}"); run_tool "$BINP" "${p[@]}" || rc=1
+    fi
+    return $rc
+}
+
 if [ -n "$ROOT" ]; then
     declare -A DIRS=()
     for f in "${FILES[@]}"; do
@@ -600,17 +633,27 @@ if [ -n "$ROOT" ]; then
     idx=0
     for d in "${!DIRS[@]}"; do
         mapfile -t chunk < <(printf '%s' "${DIRS[$d]}")
-        [ ${#chunk[@]} -eq 0 ] && continue
-        (
-            for f in "${chunk[@]}"; do
-                run_single "$f" "$d" || exit 1
+        n=${#chunk[@]}
+        [ "$n" -eq 0 ] && continue
+        # 目录内按 JOBS 切块并行，避免一个大目录退化成串行
+        parts=$JOBS
+        [ "$parts" -gt "$n" ] && parts=$n
+        [ "$parts" -lt 1 ] && parts=1
+        for ((k = 0; k < parts; k++)); do
+            sub=()
+            for ((j = k; j < n; j += parts)); do
+                sub+=("${chunk[j]}")
             done
-        ) &
-        DPIDS+=($!)
-        idx=$((idx + 1))
-        if [ $((idx % JOBS)) -eq 0 ]; then
-            wait -n 2>/dev/null || true
-        fi
+            [ ${#sub[@]} -eq 0 ] && continue
+            (
+                run_dir_chunk "$d" "${sub[@]}"
+            ) &
+            DPIDS+=($!)
+            idx=$((idx + 1))
+            if [ $((idx % JOBS)) -eq 0 ]; then
+                wait -n 2>/dev/null || true
+            fi
+        done
     done
     RC=0
     for p in ${DPIDS[@]+"${DPIDS[@]}"}; do
@@ -631,7 +674,7 @@ for ((i = 0; i < JOBS_EFF; i++)); do
         chunk+=("${FILES[j]}")
     done
     [ ${#chunk[@]} -eq 0 ] && continue
-    ( sleep $((i * 3)); process_chunk "${chunk[@]}" ) &
+    ( process_chunk "${chunk[@]}" ) &
     PIDS+=($!)
 done
 

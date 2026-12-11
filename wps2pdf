@@ -34,17 +34,20 @@ WPS2PDF_USE_XVFB=1
 QT_GUI="/opt/kingsoft/wps-office/office6/libQt5GuiKso.so.5.12.12"
 QT_CORE="/opt/kingsoft/wps-office/office6/libQt5CoreKso.so.5.12.12"
 QT_ORIG="${XDG_DATA_HOME:-$ORIG_HOME/.local/share}/wps2pdf/qtfix/orig/libQt5GuiKso.so.5.12.12"
+QT_PATCHED=0
 if [ -f "$QT_ORIG" ]; then
     stale=0
-    [ "$(od -An -tx1 -j $((0x12113e)) -N1 "$QT_GUI" 2>/dev/null | tr -d ' 
-')" = "e9" ] || stale=1
-    [ "$(od -An -tx1 -j $((0x25ff57)) -N1 "$QT_CORE" 2>/dev/null | tr -d ' 
-')" = "e9" ] || stale=1
+    [ "$(od -An -tx1 -j $((0x12113e)) -N1 "$QT_GUI" 2>/dev/null | tr -d '[:space:]')" = "e9" ] || stale=1
+    [ "$(od -An -tx1 -j $((0x25ff57)) -N1 "$QT_CORE" 2>/dev/null | tr -d '[:space:]')" = "e9" ] || stale=1
     if [ "$stale" = 1 ]; then
         echo "警告：WPS 已更新，之前的崩溃补丁已失效。" >&2
-        echo "      重打：sudo scripts/patch-qtfix.sh" >&2
+        echo "      重打：scripts/patch-qtfix.sh" >&2
+    else
+        QT_PATCHED=1
     fi
 fi
+# 补丁在位时不需要延迟关闭 X；未打补丁保留 1 秒兜底
+XCLOSE_EFF=${WPS2PDF_XCLOSE_DELAY:-$([ "$QT_PATCHED" = 1 ] && printf 0 || printf 1)}
 
 OUT=""
 OVERWRITE=0
@@ -494,7 +497,7 @@ run_tool() {
     if [ "$USE_XVFB" = "0" ]; then
         env HOME="$h" "$bin" ${EXTRA[@]+"${EXTRA[@]}"} "$@" || r=$?
     else
-        env -u DISPLAY HOME="$h" xvfb-run -a -s "-screen 0 1600x1200x24" \
+        env -u DISPLAY HOME="$h" WPS2PDF_XCLOSE_DELAY="$XCLOSE_EFF" xvfb-run -a -s "-screen 0 1600x1200x24" \
             sh -c '"$@"; rc=$?; sleep "${WPS2PDF_XCLOSE_DELAY:-1}"; exit $rc' sh \
             "$bin" ${EXTRA[@]+"${EXTRA[@]}"} "$@" \
             2> >(tee -a "$FAIL_LOG" >&2) || r=$?

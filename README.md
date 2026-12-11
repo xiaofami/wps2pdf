@@ -124,19 +124,15 @@ WPS2PDF_JOBS=1          # 默认并行数
 WPS2PDF_RETRY=1         # 失败重试
 WPS2PDF_USE_XVFB=1      # 1=用 Xvfb，0=用当前桌面
 WPS2PDF_TIMEOUT=300     # 单个转换超时（秒）
-WPS2PDF_XCLOSE_DELAY=5  # 转换结束后延迟多久关闭 X（秒），0=立即关闭
 ```
-
-`WPS2PDF_XCLOSE_DELAY`：转换结束后延迟关闭 X 的秒数，默认 5。WPS 在转换结束时
-仍有子进程在连接 X，立即关闭会进入初始化失败路径；实测 5 秒可完全避免这类残余
-崩溃（1~2 秒只能降低概率），代价是每个 worker 多 5 秒。设为 0 可关闭。
 
 命令行参数优先于配置。
 
 ## 工作原理
 
 - 通过 WPS 提供的 RPC 接口启动 `office6/wps|et|wpp` 进程；
-- 每个 worker 使用独立的 HOME 和 Xvfb，避免相互干扰；
+- 整次运行共享一个 Xvfb，转换期间不关闭（避免 X 消失导致子进程崩溃）；
+- 每个 worker 使用独立的 HOME，避免相互干扰；
 - 转换完成后清理进程和临时目录；
 - PDF 加工由 `poppler-utils` 和 `ghostscript` 完成。
 

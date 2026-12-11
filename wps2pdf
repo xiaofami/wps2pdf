@@ -46,8 +46,6 @@ if [ -f "$QT_ORIG" ]; then
         QT_PATCHED=1
     fi
 fi
-# 补丁在位时不需要延迟关闭 X；未打补丁保留 1 秒兜底
-XCLOSE_EFF=${WPS2PDF_XCLOSE_DELAY:-5}
 
 OUT=""
 OVERWRITE=0
@@ -451,11 +449,11 @@ if [ "$INFO" = 1 ]; then
             require_tool pdfinfo poppler-utils
             pdfinfo "$f" 2>&1 | grep -E 'Title|Author|Pages|Page size|Encrypted|PDF version' || rc=1
         elif is_writer "$f"; then
-            env -u DISPLAY HOME="$ih" xvfb-run -a "$BINW" --info "$f" || rc=1
+            env HOME="$ih" "$BINW" --info "$f" || rc=1
         elif is_et "$f"; then
-            env -u DISPLAY HOME="$ih" xvfb-run -a "$BINE" --info "$f" || rc=1
+            env HOME="$ih" "$BINE" --info "$f" || rc=1
         elif is_ppt "$f"; then
-            env -u DISPLAY HOME="$ih" xvfb-run -a "$BINP" --info "$f" || rc=1
+            env HOME="$ih" "$BINP" --info "$f" || rc=1
         else
             echo "SKIP $f (不支持的格式)"
         fi
@@ -482,10 +480,32 @@ W_EXTRA=("${COMMON[@]}")
 
 FAIL_LOG=$(mktemp -t wps2pdf-fail.XXXXXX)
 cleanup() {
+    [ -n "${XVFB_PID:-}" ] && kill "$XVFB_PID" 2>/dev/null
     rm -f "$FAIL_LOG" 2>/dev/null
     [ -n "${TMPFONT:-}" ] && rm -rf "$TMPFONT" 2>/dev/null
     [ -n "${NATIVE_HOME:-}" ] && rm -rf "$NATIVE_HOME"-w$$-* 2>/dev/null
 }
+
+# 运行期共享 Xvfb：所有 worker 共用一个，转换期间不关闭
+XVFB_PID=""
+if [ "$USE_XVFB" = "1" ]; then
+    for n in $(seq 99 199); do
+        if [ ! -e "/tmp/.X11-unix/X$n" ] && [ ! -e "/tmp/.X$n-lock" ]; then
+            Xvfb ":$n" -screen 0 1600x1200x24 -maxclients 512 -nolisten tcp >/dev/null 2>&1 &
+            XVFB_PID=$!
+            export DISPLAY=":$n"
+            break
+        fi
+    done
+    if [ -z "$XVFB_PID" ]; then
+        echo "错误：无法启动 Xvfb" >&2
+        exit 1
+    fi
+    for _ in $(seq 1 50); do
+        [ -e "/tmp/.X11-unix/X${DISPLAY#:}" ] && break
+        sleep 0.1
+    done
+fi
 trap cleanup EXIT
 
 run_tool() {
@@ -497,8 +517,7 @@ run_tool() {
     if [ "$USE_XVFB" = "0" ]; then
         env HOME="$h" "$bin" ${EXTRA[@]+"${EXTRA[@]}"} "$@" || r=$?
     else
-        env -u DISPLAY HOME="$h" WPS2PDF_XCLOSE_DELAY="$XCLOSE_EFF" xvfb-run -a -s "-screen 0 1600x1200x24" \
-            sh -c '"$@"; rc=$?; for p in $(pgrep -x transerr 2>/dev/null); do tr "\\0" "\\n" < "/proc/$p/environ" 2>/dev/null | grep -qx "HOME=$HOME" && kill -9 "$p" 2>/dev/null; done; sleep "${WPS2PDF_XCLOSE_DELAY:-1}"; exit $rc' sh \
+        env HOME="$h" timeout "${WPS2PDF_TIMEOUT:-300}" \
             "$bin" ${EXTRA[@]+"${EXTRA[@]}"} "$@" \
             2> >(tee -a "$FAIL_LOG" >&2) || r=$?
     fi

@@ -175,6 +175,10 @@ sudo ./scripts/patch-qtfix.sh --rollback
 
 ## 已知限制
 
+- **必须能启动 X**：WPS 只带 `xcb` 平台插件，没有 `offscreen` 插件，
+  `QT_QPA_PLATFORM=offscreen` 会被忽略；无显示器的机器依赖 Xvfb 提供虚拟显示，
+  不能直接无图形运行（系统 Qt 的 offscreen 插件与 WPS 的 `kso_qt` 命名空间
+  不兼容，加载会失败）。
 - 需要已安装 WPS Office；建议 12.1 系列（`install.sh` 会优先使用系统库，
   版本不匹配时从 SDK 包获取兼容的运行库）。
 - WPS 在高并发下偶发内部崩溃，工具会自动重建连接重试；串行最稳定。

@@ -636,7 +636,7 @@ if [ -n "$ROOT" ]; then
         n=${#chunk[@]}
         [ "$n" -eq 0 ] && continue
         # 目录内按 JOBS 切块并行，避免一个大目录退化成串行
-        parts=$JOBS
+        parts=1
         [ "$parts" -gt "$n" ] && parts=$n
         [ "$parts" -lt 1 ] && parts=1
         for ((k = 0; k < parts; k++)); do
@@ -663,9 +663,11 @@ if [ -n "$ROOT" ]; then
 fi
 
 N=${#FILES[@]}
-JOBS_EFF=$JOBS
-[ $JOBS_EFF -gt $N ] && JOBS_EFF=$N
-[ $JOBS_EFF -lt 1 ] && JOBS_EFF=1
+# WPS 服务端串行处理请求，实测增加并行只增加启动开销，固定为 1
+if [ "$JOBS" -gt 1 ]; then
+    echo "提示：WPS 服务端串行处理，--jobs 当前无提速效果，按 1 执行" >&2
+fi
+JOBS_EFF=1
 
 PIDS=()
 for ((i = 0; i < JOBS_EFF; i++)); do

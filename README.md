@@ -13,11 +13,11 @@
   - 演示：`ppt` `pptx` `pps` `dps` `dpt` `odp`
 - **无头运行**：自动使用 Xvfb，不需要桌面会话
 - **纯 C++ 后端**：直接调用 WPS 的 RPC 接口，不依赖 Python
-- **批量处理**：目录递归、保持子目录结构、多 worker 并行
+- **批量处理**：目录递归、保持子目录结构；WPS 服务端串行，按顺序转换
 - **转换选项**：页码范围、标题书签、PDF/A、打开加密文档、另存其他格式
 - **常用 PDF 工具**：合并、拆分、按页提取、加密、解密、压缩、信息
 - **失败自愈**：单个文件失败会重建连接并重试
-- **配置持久化**：默认并行数、重试次数等写入配置文件
+- **配置持久化**：重试次数、超时等写入配置文件
 
 ## 依赖
 
@@ -65,7 +65,7 @@ wps2pdf 报告.docx                     # 输出 报告.pdf
 wps2pdf -o out/ 报告.docx 表格.xlsx   # 指定输出目录
 wps2pdf -y 报告.docx                  # 覆盖已存在
 wps2pdf 目录/                         # 递归转换，保持子目录结构
-wps2pdf --jobs 4 -y 目录/             # 4 个 worker 并行
+wps2pdf -y 目录/                       # 递归转换
 ```
 
 每个文件会输出进度和耗时：
@@ -86,7 +86,7 @@ wps2pdf --to txt 报告.docx            # 另存为 docx/doc/rtf/txt/html/odt
 wps2pdf --to csv 表格.xls             # 表格另存 xlsx/xls/csv
 wps2pdf --to pptx 演示.pptx           # 演示另存 pptx/ppt
 wps2pdf --retry 3 报告.docx           # 失败重试
-wps2pdf --jobs 4 目录/                # 并行
+wps2pdf 目录/                          # 串行批量
 ```
 
 ### PDF 工具
@@ -120,7 +120,7 @@ wps2pdf --version
 `~/.config/wps2pdf/config`：
 
 ```bash
-WPS2PDF_JOBS=1          # 默认并行数
+WPS2PDF_JOBS=1          # 兼容保留；WPS 服务端串行，大于 1 无提速
 WPS2PDF_RETRY=1         # 失败重试
 WPS2PDF_USE_XVFB=1      # 1=用 Xvfb，0=用当前桌面
 WPS2PDF_TIMEOUT=300     # 单个转换超时（秒）
@@ -142,8 +142,8 @@ WPS2PDF_TIMEOUT=300     # 单个转换超时（秒）
 
 | 场景 | 结果 |
 |---|---|
-| 100 文件 × 2 轮，`--jobs 16` | 100/100，坏 PDF 0，138–140s/轮 |
-| 并发 8 × 20 任务 × 4 轮 | 全部 20/20，14–15s/轮，0 崩溃 |
+| 100 文件 × 2 轮 | 100/100，坏 PDF 0，约 140s/轮 |
+| 20 任务 × 4 轮 | 全部 20/20，14–15s/轮，0 崩溃 |
 | 短任务 10 次 | 0 崩溃 |
 | docx / xlsx / pptx 混合 | 全部成功，页数一致 |
 | 异常文档（空、截断、无读权限、超时） | 明确失败或容错，无崩溃 |
